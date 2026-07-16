@@ -107,22 +107,32 @@ We believe AI should be:
 
 ### Model Storage Requirements
 
-| Model | Role | Size | Required |
-|---|---|---|---|
-| `llama3.1:latest` | Base model / fallback for all agents | 4.9 GB | ✅ Yes |
-| `nomic-embed-text:latest` | Semantic memory embeddings (Phase 5A) | 274 MB | ✅ Yes |
-| `codellama:7b` | Dev Agent — code generation & debugging | 3.8 GB | Recommended |
-| `mistral:7b` | Logic, Domain, Reflection, Synthesizer agents | 4.1 GB | Recommended |
+Rain resolves each agent to the best model actually installed via the per-agent
+preference lists in `rain.py` (`AGENT_PREFERRED_MODELS`, `VISION_PREFERRED_MODELS`,
+`_DEFAULT_MODEL_PRIORITY`). The qwen family leads; older models are kept only as
+fallbacks. Approximate registry sizes:
 
-**Minimum install** (base only): ~5.2 GB
-**Full recommended stack**: ~13.1 GB
+| Model | Role (agent) | Approx size | Priority |
+|---|---|---|---|
+| `nomic-embed-text` | Semantic memory + project-index embeddings (Phase 5A/7) | 274 MB | ✅ Required |
+| `qwen2.5-coder:7b` | Dev Agent — code generation & debugging (base for `rain-tuned`) | ~4.7 GB | Recommended |
+| `qwen3.5:9b` | Logic / Domain / General reasoning | ~6.6 GB | Recommended |
+| `qwen3:8b` | Synthesizer — rewrites responses Reflection flags | ~5.2 GB | Recommended |
+| `gemma3:4b` | Reflection Agent — quality control | ~3.3 GB | Recommended |
+| `llama3.2` | Fast-tier LOGIC (short queries) + Search Agent | ~2 GB | Recommended |
+| `llama3.2-vision` | Vision pre-processing (Phase 9) | ~7.8 GB | Optional |
+| `llama3.1` | Universal fallback if nothing else is installed | 4.9 GB | Fallback |
+
 **Disk headroom for memory DB + sessions**: negligible (SQLite, typically <100 MB)
 
-Rain runs on `llama3.1` alone if nothing else is installed — specialized models are automatic upgrades, not hard requirements.
+Rain runs on `llama3.1` alone if nothing else is installed — specialized models
+are automatic upgrades, not hard requirements. Older tags (`codellama:7b`,
+`mistral:7b`, `codestral`) are still honored as fallbacks where present, but they
+are no longer the primary picks.
 
 ### Software Stack
 - **Runtime**: Ollama (local model management)
-- **Models**: `llama3.1`, `codellama`, `mistral`, `nomic-embed-text`
+- **Models**: `qwen2.5-coder`, `qwen3.5`, `qwen3`, `gemma3`, `llama3.2`, `llama3.2-vision`, `nomic-embed-text` (with `llama3.1` as universal fallback)
 - **Language**: Python 3.10+ orchestration layer
 - **Interface**: CLI, FastAPI backend, and local web UI at `localhost:7734`
 - **Memory**: SQLite at `~/.rain/memory.db` — sessions, messages, and embedding vectors
@@ -187,7 +197,7 @@ Rain runs on `llama3.1` alone if nothing else is installed — specialized model
 - [x] Tier 4 memory — past corrections retrieved by semantic similarity and injected into prompts as negative examples immediately, before any fine-tuning run
 - [x] `finetune.py` — standalone CLI pipeline: `--status`, `--export`, `--train`, `--create-model`, `--full`, `--ab-report`
 - [x] Exports corrections in Alpaca JSONL (HuggingFace/Unsloth compatible) and ChatML (llama.cpp) formats
-- [x] LoRA adapter training via `llama.cpp llama-finetune` binary
+- [x] LoRA adapter training via `mlx_lm` (Apple Silicon, primary) with `llama.cpp` as an alternate backend — see `finetune.py`
 - [x] `rain-tuned` Ollama model registered and automatically preferred by primary agents
 - [x] A/B results tracked in `ab_results` table — Rain detects when the tuned model is winning and routes to it
 
@@ -224,17 +234,17 @@ Rain runs on `llama3.1` alone if nothing else is installed — specialized model
 - [ ] Ambient mode — Rain runs in the background, listens for wake word, no browser required
 
 ### Phase 9: Multimodal Perception ✅ COMPLETE
-- [x] `moondream:latest` via Ollama — fully local, zero cloud, zero new pip deps
+- [x] `llama3.2-vision` via Ollama — fully local, zero cloud, zero new pip deps (`server.py` prompts `ollama pull llama3.2-vision` when no vision model is found)
 - [x] Drag-and-drop any image (PNG, JPG, GIF, WebP, BMP) directly into the chat
 - [x] Clipboard paste — `Ctrl+V` / `Cmd+V` a screenshot straight into the input
 - [x] Image thumbnail preview badge renders in the input area before sending
 - [x] Inline image preview in the user message bubble so you see what Rain is processing
-- [x] Vision pre-processing in `_query_agent` — moondream describes the image, description injected as directive context into every agent in the pipeline
+- [x] Vision pre-processing in `_query_agent` — the vision model describes the image, description injected as directive context into every agent in the pipeline
 - [x] Dev Agent debugs screenshots, Logic Agent reasons about diagrams, Domain Expert reads whiteboards
 - [x] 👁️ vision badge on Rain's response whenever an image was processed
-- [x] `VISION_PREFERRED_MODELS` list — Rain auto-selects best installed vision model (`moondream` → `llava` → `llava:7b` → `bakllava`)
+- [x] `VISION_PREFERRED_MODELS` list — Rain auto-selects best installed vision model, best first: `llama3.2-vision` → `qwen2.5vl` / `qwen2-vl` → `llava:34b` / `llava:13b` / `llava-llama3` / `llava:7b` / `llava` → `bakllava` → `moondream2` / `moondream` (moondream is last-resort only — fast but unreliable on text/UI)
 - [x] Graceful degradation — if no vision model installed, Rain tells you exactly how to fix it
-- [x] `codestral:latest` (22B dedicated code model) promoted to primary Dev Agent
+- [x] Dev Agent primary is `qwen2.5-coder:7b` (and `rain-tuned` when registered); larger code models such as `codestral` are kept as lower-priority fallbacks because they cold-load past the request timeout
 
 ### Phase 10: Knowledge Graph & Deep Project Intelligence ✅ COMPLETE
 - [x] `knowledge_graph.py` — `KnowledgeGraph` class: SQLite schema (`kg_nodes`, `kg_edges`, `kg_decisions`, `kg_project_summaries`), Python AST parser, JS/TS/Rust/Go regex parsers, git history integration, decision log, project onboarding, cross-project search; standalone CLI with `--build`, `--onboard`, `--find`, `--callers`, `--callees`, `--history`, `--blame`, `--decisions`, `--context`, `--cross-project`, `--stats`
@@ -267,7 +277,7 @@ Rain runs on `llama3.1` alone if nothing else is installed — specialized model
 
 ```bash
 # Clone the repository
-git clone https://github.com/ericscalibur/Rain.git
+git clone https://github.com/sovITxyz/Rain.git
 cd Rain
 
 # Install Ollama
@@ -284,12 +294,18 @@ python3 rain.py "Your question here"
 
 Rain has a full local web UI at `http://localhost:7734` — dark theme, multi-agent routing visible in real time, session history, sandbox toggle, syntax highlighted code blocks.
 
+The CLI (`rain.py`) has **no third-party pip dependencies** — it talks to Ollama
+over the standard library (`urllib`), so `python3 rain.py ...` works as soon as
+Ollama and a model are installed. Only the web interface needs extra packages:
+`fastapi` and `uvicorn` (`pydantic` is pulled in transitively by FastAPI). There
+is no `requirements.txt` in the repo yet, so install those two directly:
+
 ```bash
 # Set up the virtual environment (first time only)
 python3 -m venv .venv
 .venv/bin/pip install fastapi uvicorn
 
-# Launch the web interface
+# Launch the web interface (this is exactly what ./rain-web checks for)
 ./rain-web
 ```
 
@@ -400,7 +416,13 @@ Rain is built on the principle of collective sovereignty. We welcome contributor
 
 ## License
 
-MIT License - Because freedom should be free.
+Intended license: **AGPL-3.0** (the project default for sovereign, copyleft software).
+
+> Note: a `LICENSE` file has not yet been committed to this repository. Until one
+> is added, treat the code as "all rights reserved" by default under copyright law.
+> This section previously claimed an MIT license, which was never accurate — there
+> has never been an MIT `LICENSE` file in the repo. The MIT claim has been removed
+> to avoid asserting a grant that was never made.
 
 ---
 
